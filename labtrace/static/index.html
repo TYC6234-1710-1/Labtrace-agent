@@ -8,30 +8,28 @@
     <script src="/app.js" defer></script>
 </head>
 <body>
-    <aside class="sidebar">
-        <a class="brand" href="/" aria-label="研迹首页"><span class="mark" aria-hidden="true">研</span>研迹 <small>LabTrace</small></a>
-        <div class="side-header"><h2>知识库</h2><button id="new" class="icon" type="button" aria-label="新建知识库">＋</button></div>
-        <nav id="projects" aria-label="知识库"></nav>
-        <div class="side-footer"><span id="engine">连接中</span><a href="/docs" target="_blank" rel="noopener">API 文档 ↗</a></div>
-    </aside>
-    <main>
+    <header class="site-header">
+        <div class="site-bar">
+            <a class="brand" href="/" aria-label="研迹首页">研迹</a>
+            <div class="project-switcher">
+                <label class="sr-only" for="projects">切换知识库</label>
+                <select id="projects" disabled><option>暂无知识库</option></select>
+                <button id="new" class="icon" type="button" title="新建知识库" aria-label="新建知识库">＋</button>
+            </div>
+            <div class="site-tools"><span id="engine">连接中</span><a href="/docs" target="_blank" rel="noopener">API 文档</a></div>
+        </div>
+    </header>
+    <main id="main-content">
         <header class="masthead">
-            <div><p id="profile-label">项目知识工作台</p><h1 id="project-name">从资料找到答案</h1>
-                <p id="project-coverage" hidden></p></div>
+            <h1 id="project-name">项目资料</h1>
             <button type="button" class="secondary" id="example">载入示例</button>
+            <div class="project-meta"><span id="profile-label" hidden></span><span id="project-coverage" hidden></span></div>
         </header>
         <p id="notice" class="notice" role="status" hidden></p>
         <section id="welcome" class="welcome">
-            <div><h2>从一份资料开始</h2><p>建一个知识库，把组会记录、实验记录或项目文档放在一起。也可以先用示例试一次问答。</p>
-            <button id="start" class="primary" type="button">新建知识库</button></div>
-            <div class="welcome-art" aria-hidden="true">
-                <div class="specimen">
-                    <span>实验记录</span><strong>Hybrid-02</strong>
-                    <div><b>依赖</b><b>分词表 v2</b></div>
-                    <div><b>负责</b><b>周宁</b></div>
-                    <small>来源 · 实验日志</small>
-                </div>
-            </div>
+            <h2>还没有知识库</h2>
+            <p>新建知识库后，就可以导入纪要、实验记录或项目文档。</p>
+            <button id="start" class="primary" type="button">新建知识库</button>
         </section>
         <div class="workspace" id="workspace" hidden>
             <section class="work">
@@ -39,9 +37,10 @@
                     <button id="ask-tab" class="tab active" type="button" aria-pressed="true">资料问答</button>
                     <button id="relation-tab" class="tab" type="button" aria-pressed="false">关系图谱</button>
                     <button id="brief-tab" class="tab" type="button" aria-pressed="false">生成简报</button>
+                    <button type="button" class="quiet" id="reset">新对话</button>
                 </nav>
                 <section id="ask-panel" class="panel">
-                    <div class="panel-head"><h2>资料问答</h2><button type="button" class="quiet" id="reset">＋ 新对话</button></div>
+                    <h2 class="sr-only">资料问答</h2>
                     <div id="suggestions" class="suggestions"></div>
                     <div id="history" class="history" aria-live="polite"></div>
                     <form id="ask-form" class="composer">
@@ -49,18 +48,19 @@
                         <textarea id="question" placeholder="问一个关于项目的问题…" maxlength="500" rows="3" required></textarea>
                         <div class="composer-bar">
                             <label><input type="checkbox" id="graph" checked> 查询知识图谱</label>
-                            <div class="composer-actions"><span id="question-length" aria-hidden="true">0 / 500</span><button class="primary" type="submit" aria-keyshortcuts="Control+Enter Meta+Enter">发送问题</button></div>
+                            <div class="composer-actions"><span id="question-length" aria-hidden="true" hidden>0 / 500</span><button class="primary" type="submit" aria-keyshortcuts="Control+Enter Meta+Enter">发送问题</button></div>
                         </div>
                     </form>
                 </section>
                 <section id="relation-panel" class="panel" hidden>
-                    <div class="panel-head"><h2>关系图谱</h2></div>
+                    <h2 class="sr-only">关系图谱</h2>
                     <form id="relation-form" class="filter-form">
                         <label>实体<input type="search" id="relation-query" maxlength="200" placeholder="搜索任务、实验或负责人"></label>
                         <label>关系类型<select id="relation-kind"></select></label>
                         <button class="secondary" type="submit">查关系</button>
                     </form>
                     <p id="relation-status" class="muted" role="status" hidden></p>
+                    <div id="relation-columns" class="relation-columns" aria-hidden="true" hidden><span>起点</span><span>关系</span><span>终点</span><span>原文</span></div>
                     <ol id="relation-results" class="edge-list"></ol>
                     <button id="relation-more" class="secondary" type="button" hidden>更多关系</button>
                 </section>
@@ -74,12 +74,12 @@
                     <div id="report" aria-live="polite"></div>
                 </section>
             </section>
-            <aside class="sources" aria-labelledby="source-title">
+            <aside class="sources" id="source-library" aria-labelledby="source-title">
                 <div class="panel-head"><h2 id="source-title">资料库</h2><span id="file-count" class="count">0</span></div>
                 <form id="upload-form">
                     <input id="file" type="file" accept=".txt,.md,.markdown,.docx" multiple hidden>
-                    <button type="button" id="upload" class="upload">＋ 导入资料</button>
-                    <p>Markdown、TXT、DOCX，单份 ≤ 5 MB</p>
+                    <button type="button" id="upload" class="secondary upload" aria-describedby="upload-formats">导入资料</button>
+                    <p id="upload-formats">Markdown、TXT、DOCX，单份限 5 MB</p>
                 </form>
                 <label class="sr-only" for="file-filter">按文件名筛选资料</label>
                 <input type="search" id="file-filter" placeholder="筛选文件名" hidden>
@@ -87,17 +87,17 @@
             </aside>
         </div>
     </main>
-    <dialog id="project-dialog">
+    <dialog id="project-dialog" aria-labelledby="new-project-title">
         <form id="project-form">
-            <div class="panel-head"><h2>新建知识库</h2><button type="button" class="icon quiet" data-close="project-dialog" aria-label="关闭">×</button></div>
+            <div class="panel-head"><h2 id="new-project-title">新建知识库</h2><button type="button" class="icon quiet" data-close="project-dialog" aria-label="关闭">×</button></div>
             <label>名称<input id="name" required maxlength="100" placeholder="例如：检索实验组"></label>
             <label>场景<select id="profile" required></select></label>
             <p id="project-error" role="alert" hidden></p>
             <button class="primary" type="submit">创建知识库</button>
         </form>
     </dialog>
-    <dialog id="example-dialog">
-        <div class="panel-head"><h2>载入示例</h2><button type="button" class="icon quiet" data-close="example-dialog" aria-label="关闭">×</button></div>
+    <dialog id="example-dialog" aria-labelledby="example-title">
+        <div class="panel-head"><h2 id="example-title">载入示例</h2><button type="button" class="icon quiet" data-close="example-dialog" aria-label="关闭">×</button></div>
         <div id="example-actions" class="example-actions"></div>
         <p id="example-error" role="alert" hidden></p>
     </dialog>

@@ -62,12 +62,15 @@ function tab(name) {
 }
 
 function renderProjects() {
-    const buttons = state.projects.map(project => {
-        const link = button(project.name, () => selectProject(project).catch(error => showMessage("notice", error.message)), "project-link");
-        link.setAttribute("aria-current", String(project.id === state.project?.id));
-        return link;
+    const select = $("projects");
+    const options = state.projects.map(project => {
+        const option = node("option", project.name);
+        option.value = project.id;
+        return option;
     });
-    $("projects").replaceChildren(...buttons);
+    select.replaceChildren(...(options.length ? options : [node("option", "暂无知识库")]));
+    select.disabled = !options.length;
+    if (state.project) select.value = state.project.id;
 }
 
 function evidenceButton(projectId, source, label) {
@@ -84,7 +87,7 @@ function evidenceButton(projectId, source, label) {
 function sourceButtons(projectId, sources, compact = false) {
     const group = node("div", undefined, "citations");
     for (const source of sources.filter(Boolean)) {
-        const label = `${source.filename} · 位置 ${source.location}`;
+        const label = `${source.filename}，位置 ${source.location}`;
         const link = evidenceButton(projectId, source, compact ? `[${source.id}]` : label);
         link.setAttribute("aria-label", `查看引用 ${label}`);
         link.title = label;
@@ -106,7 +109,7 @@ function edgeRow(projectId, edge, explore = false) {
     path.append(entity(edge.subject), node("span", edge.relation, "relation-word"),
         node("span", "→", "edge-arrow"), entity(edge.object));
     path.querySelector(".edge-arrow").setAttribute("aria-hidden", "true");
-    const link = evidenceButton(projectId, edge, edge.filename ? `${edge.filename} · 位置 ${edge.location}` : "查阅原文");
+    const link = evidenceButton(projectId, edge, edge.filename ? `${edge.filename}，位置 ${edge.location}` : "查阅原文");
     row.append(path, link);
     return row;
 }
@@ -132,10 +135,10 @@ function renderTurn(question, response) {
     turn.append(prompt, body);
     const details = node("details");
     const toolNames = {search: "检索", graph: "图谱", read_evidence: "原文读取", plan: "规划", answer: "回答"};
-    details.append(node("summary", response.mode === "extractive" ? "原文摘录 · 查看检索过程" : "查看检索过程"));
+    details.append(node("summary", response.mode === "extractive" ? "查看摘录过程" : "查看检索过程"));
     for (const step of response.trace) {
         const outcome = step.status === "fallback" ? "已回退" : `${step.passages?.length ?? 0} 处原文`;
-        details.append(node("div", `${toolNames[step.tool] || step.tool} · ${outcome}`));
+        details.append(node("div", `${toolNames[step.tool] || step.tool}，${outcome}`));
     }
     if (response.relations?.length) {
         const edges = node("ol", undefined, "edge-list turn-edges");
@@ -154,8 +157,11 @@ async function documents(projectId, currentView) {
     const lastDates = list.map(file => file.last_date).filter(Boolean).sort();
     state.coverage = firstDates.length ? {start: firstDates[0], end: lastDates.at(-1)} : null;
     const passages = list.reduce((total, file) => total + file.passages, 0);
-    const coverage = state.coverage ? ` · ${state.coverage.start} 至 ${state.coverage.end}` : "";
-    $("project-coverage").textContent = `${list.length} 份资料 · ${passages} 段原文${coverage}`;
+    const coverage = $("project-coverage");
+    coverage.textContent = `${list.length} 份资料，${passages} 段原文`;
+    if (state.coverage) {
+        coverage.append("，", node("time", state.coverage.start), " 至 ", node("time", state.coverage.end));
+    }
     $("project-coverage").hidden = false;
     $("brief-coverage").hidden = !state.coverage;
     renderDocuments();
@@ -169,7 +175,7 @@ function renderDocuments() {
     $("documents").replaceChildren(...files.map(file => {
         const item = node("li");
         const link = button(file.filename, () => openDocument(state.project.id, file.id, file.filename), "file-link");
-        const when = file.last_date ? ` · ${file.last_date}` : "";
+        const when = file.last_date ? `，${file.last_date}` : "";
         link.append(node("small", `${file.passages} 段${when}`));
         item.append(link);
         return item;
@@ -233,6 +239,7 @@ async function searchRelations(append = false) {
         state.relationView = {projectId: state.project.id, query: $("relation-query").value.trim(),
             relation: $("relation-kind").value, offset: 0, size: 0};
         $("relation-results").replaceChildren();
+        $("relation-columns").hidden = true;
         $("relation-more").hidden = true;
     }
     const view = state.relationView;
@@ -243,6 +250,7 @@ async function searchRelations(append = false) {
     view.offset = result.next_offset;
     view.size += result.relations.length;
     $("relation-results").append(...result.relations.map(edge => edgeRow(view.projectId, edge, true)));
+    $("relation-columns").hidden = view.size === 0;
     $("relation-more").hidden = view.offset === null;
     showMessage("relation-status", view.size ? `已显示 ${view.size} 条关系` : "没有找到关系。可以更换筛选条件，或导入带关系的资料。");
 }
@@ -256,6 +264,7 @@ async function selectProject(project, demo = false) {
     showMessage("notice");
     const profile = state.profiles[project.profile];
     $("profile-label").textContent = profile.name;
+    $("profile-label").hidden = false;
     $("project-name").textContent = project.name;
     $("brief-title").textContent = profile.report_title;
     $("welcome").hidden = true;
@@ -269,6 +278,7 @@ async function selectProject(project, demo = false) {
     $("project-coverage").hidden = true;
     $("brief-coverage").hidden = true;
     $("relation-results").replaceChildren();
+    $("relation-columns").hidden = true;
     $("relation-query").value = "";
     const relationOption = text => {
         const option = node("option", text || "全部关系");
@@ -334,6 +344,10 @@ function renderReport(result) {
 }
 
 $("ask-tab").addEventListener("click", () => tab("ask"));
+$("projects").addEventListener("change", event => {
+    const project = state.projects.find(item => item.id === event.currentTarget.value);
+    if (project) selectProject(project).catch(error => showMessage("notice", error.message));
+});
 $("relation-tab").addEventListener("click", () => {
     tab("relation");
     if (!state.relationView) searchRelations().catch(error => showMessage("relation-status", error.message));
@@ -369,7 +383,9 @@ $("document-more").addEventListener("click", event => {
 });
 
 function updateQuestionLength() {
-    $("question-length").textContent = `${$("question").value.length} / 500`;
+    const length = $("question").value.length;
+    $("question-length").textContent = `${length} / 500`;
+    $("question-length").hidden = length < 400;
 }
 
 $("question").addEventListener("input", updateQuestionLength);
@@ -484,6 +500,7 @@ async function start() {
     }
     const last = projects.find(item => item.id === localStorage.getItem("labtrace-project")) || projects[0];
     if (last) await selectProject(last);
+    else renderProjects();
 }
 
 start().catch(error => showMessage("notice", error.message));
