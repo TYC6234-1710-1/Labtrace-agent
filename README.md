@@ -2,6 +2,20 @@
 
 研迹是一个本地项目资料整理 Agent。导入组会纪要、实验日志或团队记录后，可以追查某项决定的依据、继续追问负责人，或按日期生成可下载的简报。每条引用都可以回看原文。
 
+## 技术栈与 Agent 框架
+
+**Agent 是原生 Python 编排，核心入口是 [`agent.ask()`](labtrace/agent.py#L95)。** 问答按固定步骤执行检索、可选图谱查询、证据汇总和回答，模型可参与检索规划与回答。FastAPI 是 Web/API 框架。
+
+| 技术 | 在项目中的用途 |
+| --- | --- |
+| Python、FastAPI、Uvicorn、Pydantic | 服务、文档上传、API 和结构化结果校验 |
+| SQLite、FTS5、稀疏词项向量 | 资料与会话持久化、全文召回和相似度重排 |
+| SQLite 关系表 | 保存带原文出处的知识图谱边，支持两跳查询 |
+| Chat Completions 兼容接口 | 可选的模型规划、回答、关系抽取和简报归纳 |
+| 原生 HTML、CSS、JavaScript | 本地工作台、文件浏览和引用定位 |
+
+查阅[项目技术文档](docs/architecture.md)可了解每项技术对应的文件、数据流、模型参与边界和扩展入口。评测方法和实际结果见[评测记录](BENCHMARK.md)。
+
 ## 启动
 
 在项目目录里使用 Python 3.11 或更新版本。Windows PowerShell 的启动命令如下。
