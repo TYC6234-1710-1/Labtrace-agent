@@ -41,9 +41,13 @@ CREATE INDEX IF NOT EXISTS edge_object ON edges(object);
 """
 
 EVIDENCE = """
-SELECT p.id, p.location, p.text, p.source_date, d.filename
+SELECT p.id, p.location, p.text, p.source_date, d.filename, d.id AS document_id
 FROM passages AS p JOIN documents AS d ON d.id = p.document
 """
+RELATIONS = EVIDENCE.replace("SELECT", "SELECT e.subject, e.relation, e.object,", 1) + """
+JOIN edges AS e ON e.passage = p.id
+"""
+RELATION_ORDER = "ORDER BY p.source_date DESC, p.id DESC, e.subject, e.relation, e.object"
 TOKEN = re.compile(r"[a-z0-9]+(?:[._-][a-z0-9]+)*|[\u3400-\u9fff]+")
 
 
@@ -135,10 +139,36 @@ class Store:
     def documents(self, project):
         with self.connect() as connection:
             return [dict(row) for row in connection.execute(
-                """SELECT d.id, d.filename, count(p.id) AS passages FROM documents AS d
+                """SELECT d.id, d.filename, count(p.id) AS passages,
+                min(p.source_date) AS first_date, max(p.source_date) AS last_date FROM documents AS d
                 JOIN passages AS p ON p.document = d.id WHERE d.project = ? GROUP BY d.id ORDER BY d.id""",
                 (project,),
             )]
+
+    def document_page(self, project, document, query, after, anchor, limit):
+        with self.connect() as connection:
+            file = connection.execute(
+                "SELECT id, filename FROM documents WHERE project = ? AND id = ?", (project, document),
+            ).fetchone()
+            if file is None:
+                return None
+            if anchor is not None:
+                passage = connection.execute(
+                    "SELECT id FROM passages WHERE document = ? AND id = ?", (document, anchor),
+                ).fetchone()
+                if passage is None:
+                    return None
+                before = connection.execute(
+                    """SELECT id FROM passages WHERE document = ? AND id < ?
+                    ORDER BY id DESC LIMIT 1 OFFSET ?""", (document, anchor, min(2, limit - 1)),
+                ).fetchone()
+                after = before["id"] if before else 0
+            rows = [dict(row) for row in connection.execute(
+                EVIDENCE + """ WHERE d.project = ? AND d.id = ? AND p.id > ?
+                AND instr(lower(p.text), lower(?)) > 0 ORDER BY p.id LIMIT ?""",
+                (project, document, after, query, limit + 1),
+            )]
+        return {**dict(file), "passages": rows[:limit], "next_after": rows[limit - 1]["id"] if len(rows) > limit else None}
 
     def evidence(self, project, passage):
         with self.connect() as connection:
@@ -185,8 +215,7 @@ class Store:
     def graph(self, project, query, seeds=(), limit=16):
         with self.connect() as connection:
             rows = [dict(row) for row in connection.execute(
-                EVIDENCE.replace("SELECT", "SELECT e.subject, e.relation, e.object,", 1)
-                + " JOIN edges AS e ON e.passage = p.id WHERE d.project = ? ORDER BY p.source_date DESC, p.id DESC",
+                RELATIONS + " WHERE d.project = ? " + RELATION_ORDER,
                 (project,),
             )]
         normalized = query.casefold()
@@ -204,6 +233,16 @@ class Store:
             if edge not in direct and any(edge[field].casefold() in nodes for field in ("subject", "object"))
         ]
         return ranked[:2 * limit]
+
+    def relations(self, project, query, relation, offset, limit):
+        with self.connect() as connection:
+            rows = [dict(row) for row in connection.execute(
+                RELATIONS + """ WHERE d.project = ? AND (? = '' OR e.relation = ?)
+                AND (instr(lower(e.subject), lower(?)) > 0 OR instr(lower(e.object), lower(?)) > 0)
+                """ + RELATION_ORDER + " LIMIT ? OFFSET ?",
+                (project, relation, relation, query, query, limit + 1, offset),
+            )]
+        return {"relations": rows[:limit], "next_offset": offset + limit if len(rows) > limit else None}
 
     def history(self, project, session):
         with self.connect() as connection:

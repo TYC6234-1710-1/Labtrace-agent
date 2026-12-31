@@ -89,6 +89,37 @@ class ProjectApiTest(unittest.TestCase):
         self.assertIn("2.1 GB", conflict["answer"])
         self.assertIn("2.6 GB", conflict["answer"])
 
+    def test_document_search_and_citation_context_are_project_scoped(self):
+        project = self.demo("research")
+        other = self.demo("general")
+        documents = self.client.get(project + "/documents").json()
+        file = next(item for item in documents if "实验日志" in item["filename"])
+        route = project + f"/documents/{file['id']}/passages"
+        self.assertEqual(file["last_date"], "2026-07-16")
+        results = self.client.get(route, params={"q": "hybrid-02", "limit": 1}).json()
+        match = results["passages"][0]
+        self.assertIn("Hybrid-02", match["text"])
+        next_page = self.client.get(route, params={"q": "hybrid-02", "after": results["next_after"]}).json()
+        self.assertTrue(all(item["id"] > match["id"] for item in next_page["passages"]))
+        context = self.client.get(route, params={"anchor": match["id"]}).json()
+        self.assertIn(match, context["passages"])
+        self.assertEqual(self.client.get(other + f"/documents/{file['id']}/passages").status_code, 404)
+        self.assertEqual(self.client.get(route, params={"anchor": 99999}).status_code, 404)
+
+    def test_relations_expose_evidence_and_respect_filters(self):
+        project = self.demo("research")
+        other = self.demo("general")
+        route = project + "/relations"
+        page = self.client.get(route, params={"q": "hybrid-02", "limit": 1}).json()
+        self.assertEqual(page["next_offset"], 1)
+        self.assertEqual(len(page["relations"]), 1)
+        filtered = self.client.get(route, params={"q": "hybrid-02", "relation": "负责"}).json()["relations"]
+        self.assertEqual([edge["object"] for edge in filtered], ["周宁"])
+        self.assertEqual(self.client.get(project + f"/evidence/{filtered[0]['id']}").status_code, 200)
+        self.assertEqual(self.client.get(other + "/relations", params={"q": "hybrid-02"}).json()["relations"], [])
+        response = self.client.post(project + "/ask", json={"question": "Hybrid-02 谁负责？"}).json()
+        self.assertTrue(any(edge["object"] == "周宁" for edge in response["relations"]))
+
     def test_model_cannot_cite_unknown_passage(self):
         project = self.demo("research")
         with TestClient(create_app(self.path, model=BadCitationModel(), read_env=False)) as client:

@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request, UploadFile
+from fastapi import FastAPI, HTTPException, Query, Request, UploadFile
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -73,6 +73,7 @@ def create_app(db_path: Path | None = None, model: ChatModel | None = None, *, r
     def profiles(request: Request):
         return {"model": request.app.state.model is not None, "profiles": {
             key: {"name": value.name, "questions": value.questions, "report_title": value.report_title,
+                  "relations": value.relations,
                   "demo_available": any((DEMO / key).glob("*.md"))}
             for key, value in PROFILES.items()
         }}
@@ -123,6 +124,25 @@ def create_app(db_path: Path | None = None, model: ChatModel | None = None, *, r
         if source is None:
             raise HTTPException(404, "找不到该原文。")
         return source
+
+    @app.get("/api/projects/{identifier}/documents/{document}/passages")
+    def document_passages(identifier: str, document: int, request: Request,
+                          q: str = Query("", max_length=200), after: int = Query(0, ge=0),
+                          anchor: int | None = Query(None, gt=0), limit: int = Query(20, ge=1, le=100)):
+        store, _ = get_project(request, identifier)
+        if anchor is not None and (q.strip() or after):
+            raise HTTPException(422, "定位原文时，请单独提供引用编号。")
+        result = store.document_page(identifier, document, q.strip(), after, anchor, limit)
+        if result is None:
+            raise HTTPException(404, "找不到该资料或原文。")
+        return result
+
+    @app.get("/api/projects/{identifier}/relations")
+    def relations(identifier: str, request: Request, q: str = Query("", max_length=200),
+                  relation: str = Query("", max_length=40), offset: int = Query(0, ge=0),
+                  limit: int = Query(20, ge=1, le=100)):
+        store, _ = get_project(request, identifier)
+        return store.relations(identifier, q.strip(), relation, offset, limit)
 
     @app.post("/api/projects/{identifier}/ask")
     def question(identifier: str, payload: Question, request: Request):

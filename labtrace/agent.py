@@ -117,6 +117,7 @@ def ask(store, project, question, history, *, graph=True, model=None):
         edges = graph_rank(store.graph(project, query, [item["id"] for item in found[:3]]), question, query)[:12]
         trace.append({"tool": "graph", "passages": list(dict.fromkeys(item["id"] for item in edges))})
     evidence = {item["id"]: citation(item) for item in [*found, *edges]}
+    relations = [{key: edge[key] for key in ("id", "subject", "relation", "object")} for edge in edges]
     trace.append({"tool": "read_evidence", "passages": list(evidence)})
     mode = "extractive"
     answer = None
@@ -128,7 +129,7 @@ def ask(store, project, question, history, *, graph=True, model=None):
                 '"evidence_ids":[1]}]}。判断谁、为何等信息时需有原文支撑。证据写明过时记录由新记录替代时采用新记录，'
                 '无法消解冲突时逐条给出处。证据不足返回 insufficient 和空数组。',
                 {"question": question, "resolved_question": query, "evidence": list(evidence.values()),
-                 "relations": [{k: e[k] for k in ("id", "subject", "relation", "object")} for e in edges]},
+                 "relations": relations},
             ))
             if answer.status != "insufficient" and not valid_claims(answer.claims, evidence):
                 raise ModelError("模型引用了不存在的证据。")
@@ -146,6 +147,7 @@ def ask(store, project, question, history, *, graph=True, model=None):
         "answer": "\n".join(claim.text for claim in claims) if claims else MISSING,
         "claims": [claim.model_dump() for claim in claims],
         "citations": [evidence[i] for i in used],
+        "relations": relations,
     }
 
 
