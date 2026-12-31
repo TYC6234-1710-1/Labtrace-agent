@@ -1,0 +1,1 @@
+"""LabTrace project knowledge assistant."""

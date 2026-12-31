@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "labtrace-agent"
+version = "0.1.0"
+description = "Evidence-linked project knowledge assistant"
+requires-python = ">=3.11"
+dependencies = ["fastapi>=0.115,<1", "uvicorn>=0.34,<1", "python-multipart>=0.0.20,<1", "httpx>=0.28,<1"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10"]
+
+[tool.setuptools.packages.find]
+include = ["labtrace*"]
+
+[tool.setuptools.package-data]
+labtrace = ["static/*", "demo/*/*.md", "demo/cases.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
