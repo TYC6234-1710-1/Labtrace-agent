@@ -29,9 +29,15 @@ CREATE TABLE IF NOT EXISTS turns (
     id INTEGER PRIMARY KEY, session TEXT NOT NULL REFERENCES sessions,
     question TEXT NOT NULL, response TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS edges (
+    passage INTEGER NOT NULL REFERENCES passages, subject TEXT NOT NULL,
+    relation TEXT NOT NULL, object TEXT NOT NULL, PRIMARY KEY(passage, subject, relation, object)
+);
 CREATE INDEX IF NOT EXISTS documents_project ON documents(project);
 CREATE INDEX IF NOT EXISTS passages_document ON passages(document);
 CREATE INDEX IF NOT EXISTS turns_session ON turns(session, id);
+CREATE INDEX IF NOT EXISTS edge_subject ON edges(subject);
+CREATE INDEX IF NOT EXISTS edge_object ON edges(object);
 """
 
 EVIDENCE = """
@@ -91,8 +97,15 @@ class Store:
             connection.execute("INSERT INTO projects VALUES (:id, :name, :profile)", project)
         return project
 
-    def import_document(self, project, filename, body):
+    def import_document(self, project, filename, body, extract=None):
         name, digest, passages = read_document(filename, body)
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT id, filename FROM documents WHERE project = ? AND digest = ?", (project, digest)
+            ).fetchone()
+        if row:
+            return {**dict(row), "passages": len(passages), "duplicate": True}
+        extracted = extract(passages) if extract else {}
         with self.connect() as connection:
             cursor = connection.execute(
                 "INSERT INTO documents(project, filename, digest) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
@@ -104,7 +117,7 @@ class Store:
                 ).fetchone()
                 return {**dict(row), "passages": len(passages), "duplicate": True}
             document = cursor.lastrowid
-            for location, text, day in passages:
+            for index, (location, text, day) in enumerate(passages):
                 passage = connection.execute(
                     "INSERT INTO passages(document, location, text, source_date, vector) VALUES (?, ?, ?, ?, ?)",
                     (document, location, text, day, json.dumps(vector(text), ensure_ascii=False)),
@@ -112,6 +125,10 @@ class Store:
                 connection.execute(
                     "INSERT INTO passage_search(rowid, project, terms) VALUES (?, ?, ?)",
                     (passage, project, " ".join(terms(text))),
+                )
+                connection.executemany(
+                    "INSERT OR IGNORE INTO edges VALUES (?, ?, ?, ?)",
+                    [(passage, *edge) for edge in extracted.get(index, [])],
                 )
         return {"id": document, "filename": name, "passages": len(passages), "duplicate": False}
 
@@ -161,9 +178,32 @@ class Store:
     def date_range(self, project, start, end):
         with self.connect() as connection:
             return [dict(row) for row in connection.execute(
-                EVIDENCE + " WHERE d.project = ? AND p.source_date BETWEEN ? AND ? ORDER BY p.source_date, p.id",
+                EVIDENCE + " WHERE d.project = ? AND p.source_date BETWEEN ? AND ? ORDER BY p.source_date DESC, p.id DESC LIMIT 200",
                 (project, start, end),
             )]
+
+    def graph(self, project, query, seeds=(), limit=8):
+        with self.connect() as connection:
+            rows = [dict(row) for row in connection.execute(
+                EVIDENCE.replace("SELECT", "SELECT e.subject, e.relation, e.object,", 1)
+                + " JOIN edges AS e ON e.passage = p.id WHERE d.project = ? ORDER BY p.source_date DESC, p.id DESC",
+                (project,),
+            )]
+        normalized = query.casefold()
+        seed_ids = set(seeds)
+        direct = [
+            edge for edge in rows
+            if any(len(edge[field]) >= 2 and edge[field].casefold() in normalized for field in ("subject", "object"))
+        ]
+        if not direct:
+            direct = [edge for edge in rows if edge["id"] in seed_ids]
+        direct = direct[:limit]
+        nodes = {edge[field].casefold() for edge in direct for field in ("subject", "object")}
+        ranked = direct + [
+            edge for edge in rows
+            if edge not in direct and any(edge[field].casefold() in nodes for field in ("subject", "object"))
+        ]
+        return ranked[:limit]
 
     def history(self, project, session):
         with self.connect() as connection:
