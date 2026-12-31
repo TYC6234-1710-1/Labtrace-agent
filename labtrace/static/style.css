@@ -90,7 +90,12 @@ summary { cursor: pointer; }
 .date-form label, dialog label { display: grid; gap: 4px; }
 input:not([type=checkbox]):not([type=file]), select { width: 100%; border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; color: var(--ink); background: var(--white); }
 input[type=checkbox] { accent-color: var(--primary); }
-pre { margin: 12px 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; background: #f7f6fd; padding: 14px; border-radius: 8px; }
+.report-preview { margin: 12px 0; background: #f7f6fd; padding: 15px 18px; border-radius: 8px; overflow-wrap: anywhere; }
+.report-preview h3 { margin: 12px 0 4px; font-size: 1rem; }
+.report-preview h3:first-child { margin-top: 0; }
+.report-preview ul { margin: 4px 0 12px; padding-inline-start: 19px; }
+.report-preview .citations { margin: 4px 0 8px; }
+.report-empty { color: var(--muted); }
 dialog { width: min(490px, calc(100vw - 26px)); max-height: calc(100vh - 40px); border: 1px solid var(--line); border-radius: 12px; padding: 21px; color: var(--ink); }
 dialog::backdrop { background: #20203e88; }
 dialog form { display: grid; gap: 14px; }

@@ -14,6 +14,11 @@ RELATION_HINTS = {
     "替代": ("更换", "改用", "替代"), "涉及": ("涉及", "关联"),
 }
 REPORT_LABEL = re.compile(r"^\s*(?:[-*]\s+)?(已完成|阻塞|下一步|待确认)\s*[:：]\s*(.+)")
+IDENTIFIER = re.compile(r"\b[a-z][a-z0-9]*[-_][a-z0-9]+\b", re.IGNORECASE | re.ASCII)
+UNKNOWN_RESULT = {
+    "分数": ("暂无分数", "尚未评分", "没有分数"),
+    "读数": ("尚未核对", "读数待核对"),
+}
 MISSING = "资料中缺少足够证据。可以补充相关纪要、任务或实验记录。"
 
 
@@ -48,9 +53,43 @@ def valid_claims(claims, evidence):
     return bool(claims) and all(set(claim.evidence_ids) <= evidence.keys() for claim in claims)
 
 
-def graph_rank(edges, query):
-    relations = {relation for relation, hints in RELATION_HINTS.items() if any(hint in query for hint in hints)}
-    return sorted(edges, key=lambda edge: edge["relation"] not in relations)
+def graph_rank(edges, question, query):
+    relations = {relation for relation, hints in RELATION_HINTS.items() if any(hint in question for hint in hints)}
+    explicit = question.casefold()
+    expanded = query.casefold()
+    return sorted(edges, key=lambda edge: (
+        edge["relation"] not in relations,
+        edge["subject"].casefold() not in explicit,
+        edge["subject"].casefold() not in expanded,
+        edge["object"].casefold() not in expanded,
+    ))
+
+
+def extractive_answer(question, found, edges):
+    candidates = [item for item in [*found, *edges] if not item["text"].startswith("#")]
+    identifiers = {value.casefold() for value in IDENTIFIER.findall(question)}
+    named = [item for item in candidates
+             if identifiers & {value.casefold() for value in IDENTIFIER.findall(item["text"])}]
+    if not candidates or (identifiers and not named):
+        return Answer(status="insufficient", claims=[])
+    for noun, missing in UNKNOWN_RESULT.items():
+        asks_for_result = noun in question and (noun != "读数" or any(w in question for w in ("最终", "核对后", "准确")))
+        if asks_for_result and any(marker in item["text"] for marker in missing for item in named):
+            return Answer(status="insufficient", claims=[])
+    conflicts = [item for item in named
+                 if "记录" in item["text"] and "冲突" in item["text"] and "尚未核对" in item["text"]]
+    if conflicts and any(word in question for word in ("内存", "读数", "冲突", "一致")):
+        selected = conflicts[:1]
+        status = "conflicting"
+    else:
+        search = [item for item in found if not item["text"].startswith("#")]
+        seen = {item["id"] for item in search[:4]}
+        paths = [item for item in edges if item["id"] not in seen][:2]
+        selected = list({item["id"]: item for item in [*search[:4], *paths, *search[4:6]]}.values())[:6]
+        status = "answered"
+    return Answer(status=status, claims=[
+        Claim(text=item["text"], evidence_ids=[item["id"]]) for item in selected
+    ])
 
 
 def ask(store, project, question, history, *, graph=True, model=None):
@@ -75,7 +114,7 @@ def ask(store, project, question, history, *, graph=True, model=None):
     trace.append({"tool": "search", "passages": [item["id"] for item in found]})
     edges = []
     if graph and plan.use_graph:
-        edges = graph_rank(store.graph(project, query, [item["id"] for item in found[:3]]), question)
+        edges = graph_rank(store.graph(project, query, [item["id"] for item in found[:3]]), question, query)[:12]
         trace.append({"tool": "graph", "passages": list(dict.fromkeys(item["id"] for item in edges))})
     evidence = {item["id"]: citation(item) for item in [*found, *edges]}
     trace.append({"tool": "read_evidence", "passages": list(evidence)})
@@ -99,14 +138,7 @@ def ask(store, project, question, history, *, graph=True, model=None):
             answer = None
 
     if answer is None:
-        ranked = [*edges[:2], *found] if edges else found
-        selected = list({item["id"]: item for item in ranked if not item["text"].startswith("#")}.values())[:3]
-        if not selected:
-            answer = Answer(status="insufficient", claims=[])
-        else:
-            answer = Answer(status="answered", claims=[
-                Claim(text=item["text"], evidence_ids=[item["id"]]) for item in selected
-            ])
+        answer = extractive_answer(question, found, edges)
     claims = answer.claims if answer.status != "insufficient" else []
     used = list(dict.fromkeys(i for claim in claims for i in claim.evidence_ids))
     return {
@@ -157,5 +189,5 @@ def brief(store, project, profile, start: date, end: date, *, model=None):
         for identifier in used:
             item = evidence[identifier]
             lines.append(f"- [{identifier}] {item['filename']}，位置 {item['location']}")
-    return {"markdown": "\n".join(lines) + "\n", "mode": mode,
+    return {"markdown": "\n".join(lines) + "\n", "mode": mode, "sections": list(profile.sections),
             "items": [item.model_dump() for item in items], "citations": [evidence[i] for i in used]}

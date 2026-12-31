@@ -28,7 +28,7 @@ def read_document(filename: str, body: bytes) -> tuple[str, str, list[tuple[int,
                 if entry.file_size > 3 * MAX_BYTES:
                     raise ValueError("Word 正文超过大小限制。")
                 contents = archive.read(entry)
-            if re.search(br"<!\s*(?:DOCTYPE|ENTITY)", contents, re.IGNORECASE):
+            if re.search(br"<!\s*(?:DOCTYPE|ENTITY)", contents.replace(b"\0", b""), re.IGNORECASE):
                 raise ValueError("Word 正文包含不受支持的 XML 声明。")
             root = ElementTree.fromstring(contents)
         except (KeyError, zipfile.BadZipFile, ElementTree.ParseError, RuntimeError, NotImplementedError) as exc:

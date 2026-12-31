@@ -182,7 +182,7 @@ class Store:
                 (project, start, end),
             )]
 
-    def graph(self, project, query, seeds=(), limit=8):
+    def graph(self, project, query, seeds=(), limit=16):
         with self.connect() as connection:
             rows = [dict(row) for row in connection.execute(
                 EVIDENCE.replace("SELECT", "SELECT e.subject, e.relation, e.object,", 1)
@@ -203,7 +203,7 @@ class Store:
             edge for edge in rows
             if edge not in direct and any(edge[field].casefold() in nodes for field in ("subject", "object"))
         ]
-        return ranked[:limit]
+        return ranked[:2 * limit]
 
     def history(self, project, session):
         with self.connect() as connection:

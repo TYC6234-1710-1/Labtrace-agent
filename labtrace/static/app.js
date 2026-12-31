@@ -163,7 +163,24 @@ function renderReport(result) {
         link.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
     }, "secondary");
-    report.replaceChildren(node("pre", result.markdown), sourceButtons(project.id, result.citations), download);
+    const preview = node("article", undefined, "report-preview");
+    const sources = new Map(result.citations.map(source => [source.id, source]));
+    for (const section of result.sections) {
+        preview.append(node("h3", section));
+        const items = result.items.filter(item => item.section === section);
+        if (!items.length) {
+            preview.append(node("p", "暂无可引用的记录。", "report-empty"));
+            continue;
+        }
+        const list = node("ul");
+        for (const item of items) {
+            const entry = node("li", item.text);
+            entry.append(sourceButtons(project.id, item.evidence_ids.map(id => sources.get(id))));
+            list.append(entry);
+        }
+        preview.append(list);
+    }
+    report.replaceChildren(preview, download);
 }
 
 $("ask-tab").addEventListener("click", () => tab("ask"));
@@ -255,6 +272,7 @@ async function start() {
         const option = node("option", profile.name);
         option.value = key;
         $("profile").append(option);
+        if (!profile.demo_available) continue;
         $("example-actions").append(button(profile.name, event => run(event.currentTarget, async () => {
             const project = await post(`/api/demo/${key}`, {});
             $("example-dialog").close();

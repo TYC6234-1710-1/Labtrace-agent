@@ -2,7 +2,6 @@ import os
 from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
-from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.staticfiles import StaticFiles
@@ -17,12 +16,11 @@ from .store import Store
 
 STATIC = Path(__file__).parent / "static"
 DEMO = Path(__file__).parent / "demo"
-ProfileKey = Literal["research", "general"]
 
 
 class NewProject(BaseModel):
     name: str = Field(min_length=1, max_length=100)
-    profile: ProfileKey
+    profile: str = Field(min_length=1, max_length=40)
 
 
 class Question(BaseModel):
@@ -50,6 +48,13 @@ def get_project(request, identifier):
     return store, project
 
 
+def get_profile(key):
+    template = PROFILES.get(key)
+    if template is None:
+        raise HTTPException(422, "请选择已配置的知识库场景。")
+    return template
+
+
 def create_app(db_path: Path | None = None, model: ChatModel | None = None, *, read_env=True) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app):
@@ -67,7 +72,8 @@ def create_app(db_path: Path | None = None, model: ChatModel | None = None, *, r
     @app.get("/api/profiles")
     def profiles(request: Request):
         return {"model": request.app.state.model is not None, "profiles": {
-            key: {"name": value.name, "questions": value.questions, "report_title": value.report_title}
+            key: {"name": value.name, "questions": value.questions, "report_title": value.report_title,
+                  "demo_available": any((DEMO / key).glob("*.md"))}
             for key, value in PROFILES.items()
         }}
 
@@ -78,14 +84,18 @@ def create_app(db_path: Path | None = None, model: ChatModel | None = None, *, r
     @app.post("/api/projects", status_code=201)
     def create_project(payload: NewProject, request: Request):
         name = required_text(payload.name, "知识库名称")
+        get_profile(payload.profile)
         return request.app.state.store.create_project(name, payload.profile)
 
     @app.post("/api/demo/{profile}", status_code=201)
-    def demo(profile: ProfileKey, request: Request):
+    def demo(profile: str, request: Request):
         store = request.app.state.store
-        template = PROFILES[profile]
+        template = get_profile(profile)
+        files = sorted((DEMO / profile).glob("*.md"))
+        if not files:
+            raise HTTPException(404, "该场景还没有示例资料。")
         project = store.create_project(f"{template.name}示例", profile)
-        for file in sorted((DEMO / profile).glob("*.md")):
+        for file in files:
             store.import_document(project["id"], file.name, file.read_bytes(),
                                   lambda passages: extract_edges(passages, template))
         return project
