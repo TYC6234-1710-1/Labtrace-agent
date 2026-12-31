@@ -16,6 +16,8 @@ macOS 和 Linux 使用 `.venv/bin/python` 执行对应命令。启动后打开 [
 
 初次使用，可以点「载入示例」，选择「科研项目」或「通用项目」。用科研示例试问「为什么更换评估指标？」，再问「那目前用的是什么？」。通用项目示例可以试问「上线前还卡在哪一步？」，再生成示例日期范围内的项目周报。
 
+回答中的每条引用可打开原文，再用「查看上下文」定位到文件里的对应段落。资料库支持按文件名筛选，打开文件后可搜索正文。「关系图谱」可按实体和关系类型筛选，点实体可以继续追查它的其他关系，每条关系均可查阅来源。
+
 ## 导入自己的资料
 
 支持 UTF-8 Markdown、UTF-8 TXT 和 DOCX，每份文件限 5 MB。引用的「位置」对应文本行号或 Word 正文段落序号。相同内容在同一个知识库里只索引一次。
@@ -45,8 +47,10 @@ Hybrid-02 | 依赖 | 分词表 v2
 | `GET /api/profiles` | 获取场景模板列表和模型接入状态 |
 | `POST /api/projects` | 用 `name` 和 `profile` 创建知识库 |
 | `POST /api/projects/{id}/documents` | 用 multipart 字段 `file` 上传资料 |
+| `GET /api/projects/{id}/documents/{document}/passages` | 用 `q` 搜索文档原文，用 `after` 翻页，或用 `anchor` 定位引用上下文 |
 | `POST /api/projects/{id}/ask` | 传入 `question`，可带上一轮返回的 `session`，用 `graph` 控制图谱查询 |
 | `GET /api/projects/{id}/evidence/{passage}` | 获取引用对应的原文 |
+| `GET /api/projects/{id}/relations` | 用 `q` 搜索实体、用 `relation` 筛选关系类型 |
 | `POST /api/projects/{id}/brief` | 传入 ISO 日期 `start` 和 `end`，获得简报与引用 |
 
 想新增一种资料整理场景，可以在 [profiles.py](labtrace/profiles.py) 注册模板，设置实体类型、关系词汇、推荐问题和简报分组。Web 和 API 从同一个模板表读取选项。飞书或微信可以作为独立客户端通过 API 接入。当前 API 按本机使用设计，共享部署前需接入身份验证和权限控制。

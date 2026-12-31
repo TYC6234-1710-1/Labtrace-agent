@@ -1,7 +1,8 @@
 "use strict";
 
 const $ = id => document.getElementById(id);
-const state = { profiles: {}, projects: [], project: null, session: null, view: 0 };
+const state = { profiles: {}, projects: [], project: null, session: null, view: 0, files: [],
+    reader: null, relationView: null, evidence: null, coverage: null };
 const apiPath = "/api/projects";
 const endpoint = (suffix = "") => `${apiPath}/${state.project.id}${suffix}`;
 
@@ -52,7 +53,7 @@ async function run(control, action, error = "notice") {
 }
 
 function tab(name) {
-    for (const key of ["ask", "brief"]) {
+    for (const key of ["ask", "relation", "brief"]) {
         const active = name === key;
         $(`${key}-tab`).classList.toggle("active", active);
         $(`${key}-tab`).setAttribute("aria-pressed", String(active));
@@ -69,29 +70,66 @@ function renderProjects() {
     $("projects").replaceChildren(...buttons);
 }
 
-function sourceButtons(projectId, sources) {
+function evidenceButton(projectId, source, label) {
+    return button(label, event => run(event.currentTarget, async () => {
+        const original = await api(`${apiPath}/${projectId}/evidence/${source.id}`);
+        state.evidence = {projectId, original};
+        $("evidence-title").textContent = original.filename;
+        $("evidence-meta").textContent = [original.source_date, `位置 ${original.location}`].filter(Boolean).join(" · ");
+        $("evidence-text").textContent = original.text;
+        if (!$("evidence-dialog").open) $("evidence-dialog").showModal();
+    }), "evidence-link");
+}
+
+function sourceButtons(projectId, sources, compact = false) {
     const group = node("div", undefined, "citations");
-    for (const source of sources) {
-        const label = `[${source.id}] ${source.filename} · 位置 ${source.location}`;
-        group.append(button(label, async event => {
-            await run(event.currentTarget, async () => {
-                const original = await api(`${apiPath}/${projectId}/evidence/${source.id}`);
-                $("evidence-title").textContent = original.filename;
-                $("evidence-meta").textContent = [original.source_date, `位置 ${original.location}`].filter(Boolean).join(" · ");
-                $("evidence-text").textContent = original.text;
-                if (!$("evidence-dialog").open) $("evidence-dialog").showModal();
-            });
-        }));
+    for (const source of sources.filter(Boolean)) {
+        const label = `${source.filename} · 位置 ${source.location}`;
+        const link = evidenceButton(projectId, source, compact ? `[${source.id}]` : label);
+        link.setAttribute("aria-label", `查看引用 ${label}`);
+        link.title = label;
+        group.append(link);
     }
     return group;
+}
+
+function edgeRow(projectId, edge, explore = false) {
+    const row = node("li", undefined, "edge");
+    const path = node("div", undefined, "edge-path");
+    const entity = text => explore
+        ? button(text, () => {
+            $("relation-query").value = text;
+            $("relation-kind").value = "";
+            searchRelations().catch(error => showMessage("relation-status", error.message));
+        }, "entity")
+        : node("span", text, "entity");
+    path.append(entity(edge.subject), node("span", edge.relation, "relation-word"),
+        node("span", "→", "edge-arrow"), entity(edge.object));
+    path.querySelector(".edge-arrow").setAttribute("aria-hidden", "true");
+    const link = evidenceButton(projectId, edge, edge.filename ? `${edge.filename} · 位置 ${edge.location}` : "查阅原文");
+    row.append(path, link);
+    return row;
 }
 
 function renderTurn(question, response) {
     const projectId = state.project.id;
     const turn = node("article", undefined, "turn");
-    turn.append(node("strong", question),
-        node("p", response.status === "conflicting" ? `资料存在冲突。\n${response.answer}` : response.answer));
-    if (response.citations.length) turn.append(sourceButtons(projectId, response.citations));
+    const prompt = node("h3", question, "turn-question");
+    const body = node("div", undefined, "turn-body");
+    const status = {conflicting: "资料存在冲突", insufficient: "证据不足"}[response.status];
+    if (status) body.append(node("strong", status, "answer-status"));
+    if (response.claims?.length) {
+        const sources = new Map(response.citations.map(source => [source.id, source]));
+        for (const claim of response.claims) {
+            const item = node("div", undefined, "claim");
+            item.append(node("p", claim.text), sourceButtons(projectId, claim.evidence_ids.map(id => sources.get(id)), true));
+            body.append(item);
+        }
+    } else {
+        body.append(node("p", response.answer));
+        if (response.citations.length) body.append(sourceButtons(projectId, response.citations));
+    }
+    turn.append(prompt, body);
     const details = node("details");
     const toolNames = {search: "检索", graph: "图谱", read_evidence: "原文读取", plan: "规划", answer: "回答"};
     details.append(node("summary", response.mode === "extractive" ? "原文摘录 · 查看检索过程" : "查看检索过程"));
@@ -99,19 +137,114 @@ function renderTurn(question, response) {
         const outcome = step.status === "fallback" ? "已回退" : `${step.passages?.length ?? 0} 处原文`;
         details.append(node("div", `${toolNames[step.tool] || step.tool} · ${outcome}`));
     }
-    turn.append(details);
+    if (response.relations?.length) {
+        const edges = node("ol", undefined, "edge-list turn-edges");
+        for (const edge of response.relations) edges.append(edgeRow(projectId, edge));
+        details.append(edges);
+    }
+    body.append(details);
     $("history").append(turn);
 }
 
 async function documents(projectId, currentView) {
     const list = await api(`${apiPath}/${projectId}/documents`);
     if (state.view !== currentView) return;
-    $("file-count").textContent = list.length;
-    $("documents").replaceChildren(...list.map(file => {
-        const item = node("li", file.filename);
-        item.append(node("small", `${file.passages} 个文本片段`));
+    state.files = list;
+    const firstDates = list.map(file => file.first_date).filter(Boolean).sort();
+    const lastDates = list.map(file => file.last_date).filter(Boolean).sort();
+    state.coverage = firstDates.length ? {start: firstDates[0], end: lastDates.at(-1)} : null;
+    const passages = list.reduce((total, file) => total + file.passages, 0);
+    const coverage = state.coverage ? ` · ${state.coverage.start} 至 ${state.coverage.end}` : "";
+    $("project-coverage").textContent = `${list.length} 份资料 · ${passages} 段原文${coverage}`;
+    $("project-coverage").hidden = false;
+    $("brief-coverage").hidden = !state.coverage;
+    renderDocuments();
+}
+
+function renderDocuments() {
+    const query = $("file-filter").value.trim().toLowerCase();
+    const files = state.files.filter(file => file.filename.toLowerCase().includes(query));
+    $("file-count").textContent = state.files.length;
+    $("file-filter").hidden = !state.files.length;
+    $("documents").replaceChildren(...files.map(file => {
+        const item = node("li");
+        const link = button(file.filename, () => openDocument(state.project.id, file.id, file.filename), "file-link");
+        const when = file.last_date ? ` · ${file.last_date}` : "";
+        link.append(node("small", `${file.passages} 段${when}`));
+        item.append(link);
         return item;
     }));
+    if (!files.length) $("documents").append(node("li", query ? "没有匹配的文件" : "导入资料后可在这里查看原文。", "muted"));
+}
+
+function highlight(element, text, query) {
+    let start = 0;
+    if (query) {
+        const literal = Array.from(query, character => `\\u{${character.codePointAt(0).toString(16)}}`).join("");
+        for (const match of text.matchAll(new RegExp(literal, "giu"))) {
+            element.append(document.createTextNode(text.slice(start, match.index)), node("mark", match[0]));
+            start = match.index + match[0].length;
+        }
+    }
+    element.append(document.createTextNode(text.slice(start)));
+}
+
+async function readDocument(reader, append = false) {
+    const parameters = new URLSearchParams({q: reader.query});
+    if (append) parameters.set("after", reader.next);
+    if (reader.anchor && !append) parameters.set("anchor", reader.anchor);
+    const path = `${apiPath}/${reader.projectId}/documents/${reader.id}/passages?${parameters}`;
+    const result = await api(path);
+    if (state.reader !== reader || !$("document-dialog").open) return;
+    reader.next = result.next_after;
+    const fragments = result.passages.map(passage => {
+        const item = node("li", undefined, passage.id === reader.anchor ? "current-passage" : "");
+        item.id = `passage-${passage.id}`;
+        const meta = [`位置 ${passage.location}`, passage.source_date].filter(Boolean).join(" · ");
+        const text = node("p");
+        highlight(text, passage.text, reader.query);
+        item.append(node("small", meta), text);
+        return item;
+    });
+    if (!append) $("document-results").replaceChildren();
+    $("document-results").append(...fragments);
+    $("document-more").hidden = reader.next === null;
+    showMessage("document-status", result.passages.length ? "" : "没有找到匹配的原文。");
+    if (!append && reader.anchor) $(`passage-${reader.anchor}`)?.scrollIntoView({block: "center"});
+}
+
+function openDocument(projectId, id, filename, anchor = null) {
+    const reader = {projectId, id, query: "", anchor, next: null};
+    state.reader = reader;
+    $("document-title").textContent = filename;
+    $("document-query").value = "";
+    $("document-results").replaceChildren();
+    $("document-more").hidden = true;
+    showMessage("document-status", "正在读取原文…");
+    if (!$("document-dialog").open) $("document-dialog").showModal();
+    readDocument(reader).catch(error => {
+        if (state.reader === reader) showMessage("document-status", error.message);
+    });
+}
+
+async function searchRelations(append = false) {
+    if (!state.project) return;
+    if (!append) {
+        state.relationView = {projectId: state.project.id, query: $("relation-query").value.trim(),
+            relation: $("relation-kind").value, offset: 0, size: 0};
+        $("relation-results").replaceChildren();
+        $("relation-more").hidden = true;
+    }
+    const view = state.relationView;
+    showMessage("relation-status", "正在读取关系…");
+    const params = new URLSearchParams({q: view.query, relation: view.relation, offset: view.offset});
+    const result = await api(`${apiPath}/${view.projectId}/relations?${params}`);
+    if (state.relationView !== view) return;
+    view.offset = result.next_offset;
+    view.size += result.relations.length;
+    $("relation-results").append(...result.relations.map(edge => edgeRow(view.projectId, edge, true)));
+    $("relation-more").hidden = view.offset === null;
+    showMessage("relation-status", view.size ? `已显示 ${view.size} 条关系` : "没有找到关系。可以更换筛选条件，或导入带关系的资料。");
 }
 
 async function selectProject(project, demo = false) {
@@ -130,12 +263,29 @@ async function selectProject(project, demo = false) {
     $("history").replaceChildren();
     $("report").replaceChildren();
     $("documents").replaceChildren();
+    state.files = [];
+    state.coverage = null;
+    state.relationView = null;
+    $("project-coverage").hidden = true;
+    $("brief-coverage").hidden = true;
+    $("relation-results").replaceChildren();
+    $("relation-query").value = "";
+    const relationOption = text => {
+        const option = node("option", text || "全部关系");
+        option.value = text;
+        return option;
+    };
+    $("relation-kind").replaceChildren(...["", ...profile.relations].map(relationOption));
+    $("file-filter").value = "";
+    $("file-filter").hidden = true;
     $("file-count").textContent = "0";
     $("question").value = "";
+    updateQuestionLength();
     $("start-date").value = demo || project.name === `${profile.name}示例` ? "2026-07-01" : "";
     $("end-date").value = $("start-date").value ? "2026-07-31" : "";
     $("suggestions").replaceChildren(...profile.questions.map(question => button(question, () => {
         $("question").value = question;
+        updateQuestionLength();
         $("question").focus();
     })));
     tab("ask");
@@ -184,12 +334,58 @@ function renderReport(result) {
 }
 
 $("ask-tab").addEventListener("click", () => tab("ask"));
+$("relation-tab").addEventListener("click", () => {
+    tab("relation");
+    if (!state.relationView) searchRelations().catch(error => showMessage("relation-status", error.message));
+});
 $("brief-tab").addEventListener("click", () => tab("brief"));
+$("brief-coverage").addEventListener("click", () => {
+    $("start-date").value = state.coverage.start;
+    $("end-date").value = state.coverage.end;
+});
+$("relation-form").addEventListener("submit", event => {
+    event.preventDefault();
+    run(event.submitter, () => searchRelations(), "relation-status");
+});
+$("relation-more").addEventListener("click", event => {
+    run(event.currentTarget, () => searchRelations(true), "relation-status");
+});
+$("file-filter").addEventListener("input", renderDocuments);
+$("evidence-context").addEventListener("click", () => {
+    const {projectId, original} = state.evidence;
+    $("evidence-dialog").close();
+    openDocument(projectId, original.document_id, original.filename, original.id);
+});
+$("document-form").addEventListener("submit", event => {
+    event.preventDefault();
+    const reader = {...state.reader, query: $("document-query").value.trim(), anchor: null, next: null};
+    state.reader = reader;
+    $("document-results").replaceChildren();
+    $("document-more").hidden = true;
+    run(event.submitter, () => readDocument(reader), "document-status");
+});
+$("document-more").addEventListener("click", event => {
+    run(event.currentTarget, () => readDocument(state.reader, true), "document-status");
+});
+
+function updateQuestionLength() {
+    $("question-length").textContent = `${$("question").value.length} / 500`;
+}
+
+$("question").addEventListener("input", updateQuestionLength);
+$("question").addEventListener("keydown", event => {
+    if (event.key === "Enter" && !event.isComposing && (event.ctrlKey || event.metaKey)) {
+        event.preventDefault();
+        $("ask-form").requestSubmit($("ask-form").querySelector('button[type="submit"]'));
+    }
+});
 $("reset").addEventListener("click", () => {
     ++state.view;
     localStorage.removeItem(`session:${state.project.id}`);
     state.session = null;
     $("history").replaceChildren();
+    $("question").value = "";
+    updateQuestionLength();
     $("question").focus();
     documents(state.project.id, state.view).catch(error => showMessage("notice", error.message));
 });
@@ -227,7 +423,10 @@ $("ask-form").addEventListener("submit", event => {
         state.session = response.session;
         localStorage.setItem(`session:${state.project.id}`, response.session);
         renderTurn(question, response);
-        if ($("question").value.trim() === question) $("question").value = "";
+        if ($("question").value.trim() === question) {
+            $("question").value = "";
+            updateQuestionLength();
+        }
     });
 });
 $("brief-form").addEventListener("submit", event => {
@@ -260,6 +459,9 @@ $("file").addEventListener("change", event => {
         if (state.view !== currentView) return;
         showMessage("notice", results.join("；"));
         await documents(projectId, currentView);
+        if (state.view !== currentView) return;
+        state.relationView = null;
+        if (!$("relation-panel").hidden) await searchRelations();
     });
 });
 

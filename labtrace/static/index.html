@@ -16,35 +16,56 @@
     </aside>
     <main>
         <header class="masthead">
-            <div><p id="profile-label">项目知识工作台</p><h1 id="project-name">跟上项目的每一步</h1></div>
+            <div><p id="profile-label">项目知识工作台</p><h1 id="project-name">从资料找到答案</h1>
+                <p id="project-coverage" hidden></p></div>
             <button type="button" class="secondary" id="example">载入示例</button>
         </header>
         <p id="notice" class="notice" role="status" hidden></p>
         <section id="welcome" class="welcome">
-            <div class="welcome-art" aria-hidden="true">
-                <div><span>纪要</span><span>决策</span><span>实验</span><span>简报</span></div>
-            </div>
             <div><h2>从一份资料开始</h2><p>建一个知识库，把组会记录、实验记录或项目文档放在一起。也可以先用示例试一次问答。</p>
             <button id="start" class="primary" type="button">新建知识库</button></div>
+            <div class="welcome-art" aria-hidden="true">
+                <div class="specimen">
+                    <span>实验记录</span><strong>Hybrid-02</strong>
+                    <div><b>依赖</b><b>分词表 v2</b></div>
+                    <div><b>负责</b><b>周宁</b></div>
+                    <small>来源 · 实验日志</small>
+                </div>
+            </div>
         </section>
         <div class="workspace" id="workspace" hidden>
             <section class="work">
                 <nav class="tab-list" aria-label="工作区">
                     <button id="ask-tab" class="tab active" type="button" aria-pressed="true">资料问答</button>
+                    <button id="relation-tab" class="tab" type="button" aria-pressed="false">关系图谱</button>
                     <button id="brief-tab" class="tab" type="button" aria-pressed="false">生成简报</button>
                 </nav>
                 <section id="ask-panel" class="panel">
-                    <div class="panel-head"><h2>资料问答</h2><button type="button" class="quiet" id="reset">新对话</button></div>
+                    <div class="panel-head"><h2>资料问答</h2><button type="button" class="quiet" id="reset">＋ 新对话</button></div>
                     <div id="suggestions" class="suggestions"></div>
                     <div id="history" class="history" aria-live="polite"></div>
                     <form id="ask-form" class="composer">
                         <label class="sr-only" for="question">你的问题</label>
                         <textarea id="question" placeholder="问一个关于项目的问题…" maxlength="500" rows="3" required></textarea>
-                        <div class="composer-bar"><label><input type="checkbox" id="graph" checked> 查询知识图谱</label><button class="primary" type="submit">发送问题</button></div>
+                        <div class="composer-bar">
+                            <label><input type="checkbox" id="graph" checked> 查询知识图谱</label>
+                            <div class="composer-actions"><span id="question-length" aria-hidden="true">0 / 500</span><button class="primary" type="submit" aria-keyshortcuts="Control+Enter Meta+Enter">发送问题</button></div>
+                        </div>
                     </form>
                 </section>
+                <section id="relation-panel" class="panel" hidden>
+                    <div class="panel-head"><h2>关系图谱</h2></div>
+                    <form id="relation-form" class="filter-form">
+                        <label>实体<input type="search" id="relation-query" maxlength="200" placeholder="搜索任务、实验或负责人"></label>
+                        <label>关系类型<select id="relation-kind"></select></label>
+                        <button class="secondary" type="submit">查关系</button>
+                    </form>
+                    <p id="relation-status" class="muted" role="status" hidden></p>
+                    <ol id="relation-results" class="edge-list"></ol>
+                    <button id="relation-more" class="secondary" type="button" hidden>更多关系</button>
+                </section>
                 <section id="brief-panel" class="panel" hidden>
-                    <div class="panel-head"><h2 id="brief-title">生成简报</h2></div>
+                    <div class="panel-head"><h2 id="brief-title">生成简报</h2><button id="brief-coverage" class="quiet" type="button" hidden>使用资料日期</button></div>
                     <form id="brief-form" class="date-form">
                         <label>开始日期<input type="date" id="start-date" required></label>
                         <label>结束日期<input type="date" id="end-date" required></label>
@@ -60,6 +81,8 @@
                     <button type="button" id="upload" class="upload">＋ 导入资料</button>
                     <p>Markdown、TXT、DOCX，单份 ≤ 5 MB</p>
                 </form>
+                <label class="sr-only" for="file-filter">按文件名筛选资料</label>
+                <input type="search" id="file-filter" placeholder="筛选文件名" hidden>
                 <ul id="documents"></ul>
             </aside>
         </div>
@@ -78,10 +101,22 @@
         <div id="example-actions" class="example-actions"></div>
         <p id="example-error" role="alert" hidden></p>
     </dialog>
-    <dialog id="evidence-dialog">
+    <dialog id="evidence-dialog" aria-labelledby="evidence-title">
         <div class="panel-head"><h2 id="evidence-title">原文</h2><button type="button" class="icon quiet" data-close="evidence-dialog" aria-label="关闭">×</button></div>
         <p id="evidence-meta"></p>
         <blockquote id="evidence-text"></blockquote>
+        <button class="secondary" id="evidence-context" type="button">查看上下文</button>
+    </dialog>
+    <dialog id="document-dialog" aria-labelledby="document-title">
+        <div class="panel-head"><h2 id="document-title">资料原文</h2><button type="button" class="icon quiet" data-close="document-dialog" aria-label="关闭">×</button></div>
+        <form id="document-form" class="filter-form">
+            <label class="sr-only" for="document-query">搜索文档正文</label>
+            <input id="document-query" type="search" maxlength="200" placeholder="在这份资料里搜索">
+            <button class="secondary" type="submit">搜索正文</button>
+        </form>
+        <p id="document-status" class="muted" role="status" hidden></p>
+        <ol id="document-results" class="document-results"></ol>
+        <button id="document-more" class="secondary" type="button" hidden>继续阅读</button>
     </dialog>
 </body>
 </html>
